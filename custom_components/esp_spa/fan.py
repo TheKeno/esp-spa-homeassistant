@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import math
 from typing import Any
 
@@ -74,19 +75,19 @@ class EspSpaFan(EspSpaEntity, FanEntity):
             return 0
         return ranged_value_to_percentage((1, self._speeds), self._level)
 
-    async def _go_to(self, level: int) -> None:
-        presses = (level - self._level) % (self._speeds + 1)
-        if presses:
-            await self.coordinator.async_press(self._item, presses)
+    async def _go_to(self, level: int | Callable[[int], int]) -> None:
+        await self.coordinator.async_step_to(
+            self._item, self._speeds + 1, lambda: self._level, level
+        )
 
     async def async_turn_on(
         self, percentage: int | None = None, preset_mode: str | None = None, **kwargs: Any
     ) -> None:
         if percentage is not None:
             await self.async_set_percentage(percentage)
-        elif not self.is_on:
-            # One press: the speed the spa starts with
-            await self.coordinator.async_press(self._item)
+        else:
+            # If off, one press: the speed the spa starts with
+            await self._go_to(lambda level: level or 1)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self._go_to(0)
