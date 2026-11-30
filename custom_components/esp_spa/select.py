@@ -30,8 +30,10 @@ class _ToggleSelect(EspSpaEntity, SelectEntity):
         super().__init__(coordinator, self._attr_translation_key)
 
     async def async_select_option(self, option: str) -> None:
-        if option != self.current_option:
-            await self.coordinator.async_press(self._item)
+        options = self.options
+        await self.coordinator.async_step_to(
+            self._item, len(options), lambda: options.index(self.current_option), options.index(option)
+        )
 
 
 class HeatModeSelect(_ToggleSelect):

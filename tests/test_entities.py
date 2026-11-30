@@ -27,7 +27,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from .conftest import TOKEN, URL, calls
@@ -137,6 +137,53 @@ async def test_light_switch_select(
     await call(hass, SELECT, SERVICE_SELECT_OPTION, "select.spa_heat_mode", option="rest")
     await call(hass, SELECT, SERVICE_SELECT_OPTION, "select.spa_temperature_range", option="low")
     assert toggles(module) == ["light1", "pause", "heatmode", "range"]
+
+
+async def test_fan_second_change_before_spa_reports(
+    hass: HomeAssistant, loaded: MockConfigEntry, module: AiohttpClientMocker
+) -> None:
+    """High, then Low, before the status shows High: counted from High (Off -> Low -> High -> Off -> Low)."""
+    await call(hass, FAN, SERVICE_SET_PERCENTAGE, "fan.spa_jets_1", percentage=100)
+    await call(hass, FAN, SERVICE_SET_PERCENTAGE, "fan.spa_jets_1", percentage=50)
+    assert toggles(module) == ["pump1"] * 4
+
+
+async def test_light_off_twice_before_spa_reports(
+    hass: HomeAssistant, loaded: MockConfigEntry, module: AiohttpClientMocker
+) -> None:
+    """A second Off before the status shows the first must not press again (that would turn it on)."""
+    await call(hass, LIGHT, SERVICE_TURN_OFF, "light.spa_light_1")
+    await call(hass, LIGHT, SERVICE_TURN_OFF, "light.spa_light_1")
+    await call(hass, SWITCH, SERVICE_TURN_ON, "switch.spa_pause")
+    await call(hass, SWITCH, SERVICE_TURN_ON, "switch.spa_pause")
+    await call(hass, SELECT, SERVICE_SELECT_OPTION, "select.spa_temperature_range", option="low")
+    await call(hass, SELECT, SERVICE_SELECT_OPTION, "select.spa_temperature_range", option="low")
+    assert toggles(module) == ["light1", "pause", "range"]
+
+
+async def test_press_counts_from_status_once_spa_reports(
+    hass: HomeAssistant, loaded: MockConfigEntry, module: AiohttpClientMocker, status: dict
+) -> None:
+    """Once the status shows the result, a later change at the spa panel counts again."""
+    await call(hass, LIGHT, SERVICE_TURN_OFF, "light.spa_light_1")
+    status["lights"][0] = 0  # the spa reports Off
+    await refresh(hass, loaded)
+    status["lights"][0] = 1  # someone turns it on at the panel
+    await refresh(hass, loaded)
+    await call(hass, LIGHT, SERVICE_TURN_OFF, "light.spa_light_1")
+    assert toggles(module) == ["light1", "light1"]
+
+
+async def test_press_counts_from_status_if_spa_never_reports(
+    hass: HomeAssistant, loaded: MockConfigEntry, module: AiohttpClientMocker, freezer
+) -> None:
+    """A press the spa missed is not remembered forever."""
+    await call(hass, LIGHT, SERVICE_TURN_OFF, "light.spa_light_1")
+    freezer.tick(60)
+    await call(hass, LIGHT, SERVICE_TURN_OFF, "light.spa_light_1")
+    assert toggles(module) == ["light1", "light1"]
+    async_fire_time_changed(hass)  # let the extra poll after the command run
+    await hass.async_block_till_done()
 
 
 async def test_paused(hass: HomeAssistant, loaded: MockConfigEntry, status: dict) -> None:

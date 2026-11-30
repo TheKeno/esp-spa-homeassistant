@@ -26,6 +26,10 @@ PRESS_DELAY: Final = 1.0
 # How long after a command to poll again, so the new state shows quickly
 REFRESH_DELAY: Final = 1.0
 
+# After button presses, count further presses from the state they should give until the
+# status shows it, or this long has passed (the spa may have missed a press)
+EXPECTED_STATE_TIMEOUT: Final = timedelta(seconds=10)
+
 # Reminder codes in the status, and the keys used for states and events
 REMINDERS: Final = {4: "clean_filter", 9: "check_sanitizer", 10: "check_ph"}
 REMINDER_OTHER: Final = "other"

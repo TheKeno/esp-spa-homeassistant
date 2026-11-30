@@ -4,20 +4,23 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .api import CannotConnect, CommandFailed, EspSpaClient, EspSpaError, InvalidAuth, NotEspSpa
 from .const import (
     API_VERSION,
     DOMAIN,
+    EXPECTED_STATE_TIMEOUT,
     FAULT_NONE,
     FAULT_UNKNOWN,
     FAULTS,
@@ -54,6 +57,8 @@ class EspSpaCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.client = client
         self._api_warned: Any = None
         self._lock = asyncio.Lock()
+        # item -> (state the last presses should give, until when, how to read the reported state)
+        self._expected: dict[str, tuple[int, datetime, Callable[[], int]]] = {}
 
     async def _async_setup(self) -> None:
         """Check the token once at start-up."""
@@ -174,23 +179,70 @@ class EspSpaCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_commands(self, calls: list[Callable[[], Awaitable[None]]]) -> None:
         """Send several commands with a pause between them, then poll again soon."""
         async with self._lock:
-            for i, call in enumerate(calls):
-                if i:
-                    await asyncio.sleep(PRESS_DELAY)
-                try:
-                    await call()
-                except InvalidAuth as err:
-                    self.config_entry.async_start_reauth(self.hass)
-                    raise HomeAssistantError(
-                        "The spa module rejected the token; re-authenticate the integration"
-                    ) from err
-                except CommandFailed as err:
-                    raise HomeAssistantError(f"The spa module refused: {err}") from err
-                except CannotConnect as err:
-                    raise HomeAssistantError(f"Cannot reach the spa module: {err}") from err
-                except EspSpaError as err:
-                    raise HomeAssistantError(str(err)) from err
+            await self._send(calls)
         async_call_later(self.hass, REFRESH_DELAY, self._refresh_later)
+
+    async def _send(self, calls: list[Callable[[], Awaitable[None]]]) -> None:
+        """Send commands with a pause between them (call with the lock held)."""
+        for i, call in enumerate(calls):
+            if i:
+                await asyncio.sleep(PRESS_DELAY)
+            try:
+                await call()
+            except InvalidAuth as err:
+                self.config_entry.async_start_reauth(self.hass)
+                raise HomeAssistantError(
+                    "The spa module rejected the token; re-authenticate the integration"
+                ) from err
+            except CommandFailed as err:
+                raise HomeAssistantError(f"The spa module refused: {err}") from err
+            except CannotConnect as err:
+                raise HomeAssistantError(f"Cannot reach the spa module: {err}") from err
+            except EspSpaError as err:
+                raise HomeAssistantError(str(err)) from err
+
+    async def async_step_to(
+        self,
+        item: str,
+        states: int,
+        read: Callable[[], int],
+        target: int | Callable[[int], int],
+    ) -> None:
+        """Press an item's button until it reaches a state.
+
+        The button steps through `states` states (0, 1, ... and back to 0); `read` gives the
+        state the status shows, and `target` the wanted state (or a function of the current one).
+        The status shows a press only a second or more later, so until it does, further
+        presses are counted from the state the earlier presses should give.
+        """
+        async with self._lock:
+            current = self._state_of(item, read())
+            wanted = target(current) if callable(target) else target
+            presses = (wanted - current) % states
+            if not presses:
+                return
+            self._expected.pop(item, None)  # unknown if a press fails half way
+            await self._send([lambda: self.client.toggle(item)] * presses)
+            self._expected[item] = (wanted, dt_util.utcnow() + EXPECTED_STATE_TIMEOUT, read)
+        async_call_later(self.hass, REFRESH_DELAY, self._refresh_later)
+
+    def _state_of(self, item: str, reported: int) -> int:
+        """State of an item, counting presses the status does not show yet."""
+        expected = self._expected.get(item)
+        if expected is None:
+            return reported
+        value, until, _read = expected
+        if value != reported and dt_util.utcnow() < until:
+            return value
+        del self._expected[item]
+        return reported
+
+    @callback
+    def async_update_listeners(self) -> None:
+        """Forget expected states the new status shows, so later changes at the panel count."""
+        for item, (_value, _until, read) in list(self._expected.items()):
+            self._state_of(item, read())
+        super().async_update_listeners()
 
     async def _refresh_later(self, _now: Any) -> None:
         await self.async_request_refresh()

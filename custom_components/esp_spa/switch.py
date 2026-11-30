@@ -48,9 +48,7 @@ class EspSpaSwitch(EspSpaEntity, SwitchEntity):
         return None
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        if not self.is_on:
-            await self.coordinator.async_press(self._item)
+        await self.coordinator.async_step_to(self._item, 2, lambda: int(self.is_on), 1)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        if self.is_on:
-            await self.coordinator.async_press(self._item)
+        await self.coordinator.async_step_to(self._item, 2, lambda: int(self.is_on), 0)
