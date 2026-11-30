@@ -104,6 +104,36 @@ async def test_module_id_used_when_reported(
     assert result["result"].unique_id == "a0b1c2"
 
 
+async def test_user_flow_local_name_sets_unique_id(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, status: dict
+) -> None:
+    """Set up by hand as spa.local: the mDNS name becomes the unique id, like after discovery."""
+    aioclient_mock.get("http://spa.local/api/status", json=status)
+    aioclient_mock.post("http://spa.local/api/token", json={"ok": True, "token": TOKEN})
+    aioclient_mock.get("http://spa.local/api/auth", json={"ok": True})  # set-up after the flow
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_HOST: "spa.local"})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_PASSWORD: "secret"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "spa"
+
+
+async def test_zeroconf_after_manual_local_setup(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, status: dict
+) -> None:
+    """Discovery must not offer a second entry (and token) for a module set up by hand as spa.local."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: "spa.local", CONF_TOKEN: TOKEN})
+    entry.add_to_hass(hass)
+    aioclient_mock.get(f"{URL}/api/status", json=status)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_ZEROCONF}, data=DISCOVERY
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == "spa.local"
+    assert entry.unique_id is None  # entity unique ids are built on it; leave old entries as they are
+
+
 async def test_zeroconf_flow(hass: HomeAssistant, module: AiohttpClientMocker) -> None:
     """Found on the network: only the password is asked."""
     result = await hass.config_entries.flow.async_init(

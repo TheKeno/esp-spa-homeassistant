@@ -48,7 +48,8 @@ Good to know:
   A factory reset of the module also removes the token.
 - The module is polled every 5 seconds. A change made in Home Assistant shows up after a second or two.
 - Give the module a fixed IP address in your router if you can. If it moves, Home Assistant usually
-  finds it again by itself.
+  finds it again by itself (not when it was added by hand with its IP address: add it as `spa.local`
+  or from *Discovered* instead).
 
 ## Entities
 

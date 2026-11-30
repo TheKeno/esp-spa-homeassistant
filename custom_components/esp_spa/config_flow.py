@@ -28,6 +28,14 @@ def _unique_id(status: dict[str, Any], hostname: str | None) -> str | None:
     return hostname
 
 
+def _mdns_name(host: str) -> str | None:
+    """The mDNS name in a host like 'spa.local' ('spa'), as discovery sees it; None for other hosts."""
+    host = host.lower().removesuffix(".")
+    if host.endswith(".local"):
+        return host.removesuffix(".local") or None
+    return None
+
+
 class EspSpaConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for ESP Spa."""
 
@@ -78,7 +86,7 @@ class EspSpaConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = error
             else:
                 assert status is not None
-                uid = _unique_id(status, None)
+                uid = _unique_id(status, _mdns_name(host))
                 if uid:
                     await self.async_set_unique_id(uid)
                     self._abort_if_unique_id_configured(updates={CONF_HOST: host})
@@ -99,6 +107,10 @@ class EspSpaConfigFlow(ConfigFlow, domain=DOMAIN):
         host = discovery_info.host
         hostname = discovery_info.hostname.removesuffix(".").removesuffix(".local").lower()
         self._async_abort_entries_match({CONF_HOST: host})
+        # Entries set up by hand as '<name>.local' before they got a unique id
+        for entry in self._async_current_entries(include_ignore=False):
+            if entry.unique_id is None and _mdns_name(entry.data.get(CONF_HOST, "")) == hostname:
+                return self.async_abort(reason="already_configured")
         status, error = await self._check_host(host)
         if error:
             # Something else answering to the same mDNS name pattern, or not reachable now
