@@ -12,8 +12,8 @@ integration is decision 9 there. The API contract between module and integration
 keep it in step with the firmware's API section (`API_VERSION` in `const.py` = `"api"` in the status).
 
 ## Project facts
-- Test command: from the repo folder: `wsl -d Ubuntu -- bash -lc '~/.venvs/esp-spa-ha/bin/python -m pytest -q -p no:cacheprovider'`
-  (Linux only; see `notes/testing.md`). CI runs the same plus hacs/action and hassfest.
+- Test command: from the repo folder: `~/.venvs/esp-spa-ha/bin/python -m pytest -q -p no:cacheprovider`
+  (see `notes/testing.md`). CI runs the same plus hacs/action and hassfest.
 - Roadmap file: kept in the firmware repository (`ROADMAP.md`, area "Home Assistant")
 - Notes folder: `notes/`
 - Areas: Home Assistant, Docs
